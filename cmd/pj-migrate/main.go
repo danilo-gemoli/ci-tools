@@ -1,0 +1,37 @@
+package main
+
+import (
+	"flag"
+	"os"
+
+	"github.com/bombsimon/logrusr/v3"
+	"github.com/sirupsen/logrus"
+
+	ctrl "sigs.k8s.io/controller-runtime"
+
+	"github.com/openshift/ci-tools/pkg/pj-migrate"
+)
+
+// main runs the ProwJob mirror until interrupted.
+func main() {
+	logrus.SetFormatter(&logrus.TextFormatter{DisableColors: true})
+	var src, dst pjmigrate.Cluster
+	fs := flag.NewFlagSet("pj-migrate", flag.ExitOnError)
+	fs.StringVar(&src.Kubeconfig, "src-kubeconfig", "", "Path to the source kubeconfig (required)")
+	fs.StringVar(&src.Namespace, "src-namespace", "", "Namespace to watch on the source cluster (required)")
+	fs.StringVar(&dst.Kubeconfig, "dst-kubeconfig", "", "Path to the destination kubeconfig (required)")
+	fs.StringVar(&dst.Namespace, "dst-namespace", "", "Namespace to mirror into on the destination cluster (required)")
+	stateFilter := fs.String("state-filter", pjmigrate.DefaultStateFilter, "Comma-separated source ProwJob states to mirror; empty matches none, * matches all")
+	dryRun := fs.Bool("dry-run", true, "Log planned changes without writing ProwJobs")
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		logrus.Fatal(err)
+	}
+	if fs.NArg() != 0 {
+		logrus.Fatalf("Unexpected positional argument %q", fs.Arg(0))
+	}
+
+	ctrl.SetLogger(logrusr.New(logrus.StandardLogger()))
+	if err := pjmigrate.Run(ctrl.SetupSignalHandler(), src, dst, *stateFilter, *dryRun); err != nil {
+		logrus.WithError(err).Fatal("ProwJob mirror failed")
+	}
+}
