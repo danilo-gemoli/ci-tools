@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"os"
+	"time"
 
 	"github.com/bombsimon/logrusr/v3"
 	"github.com/sirupsen/logrus"
@@ -22,6 +23,7 @@ func main() {
 	fs.StringVar(&dst.Kubeconfig, "dst-kubeconfig", "", "Path to the destination kubeconfig (required)")
 	fs.StringVar(&dst.Namespace, "dst-namespace", "", "Namespace to mirror into on the destination cluster (required)")
 	stateFilter := fs.String("state-filter", pjmigrate.DefaultStateFilter, "Comma-separated source ProwJob states to mirror; empty matches none, * matches all")
+	deleteInterval := fs.Duration("delete-interval", 3*time.Minute, "Interval between checks for destination ProwJobs missing from the source")
 	dryRun := fs.Bool("dry-run", true, "Log planned changes without writing ProwJobs")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		logrus.Fatal(err)
@@ -31,7 +33,7 @@ func main() {
 	}
 
 	ctrl.SetLogger(logrusr.New(logrus.StandardLogger()))
-	if err := pjmigrate.Run(ctrl.SetupSignalHandler(), src, dst, *stateFilter, *dryRun); err != nil {
+	if err := pjmigrate.Run(ctrl.SetupSignalHandler(), src, dst, *stateFilter, *dryRun, *deleteInterval); err != nil {
 		logrus.WithError(err).Fatal("ProwJob mirror failed")
 	}
 }

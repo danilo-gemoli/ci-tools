@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -14,7 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -47,9 +48,12 @@ func (c Cluster) config(prefix string) (*rest.Config, error) {
 	return cfg, nil
 }
 
-// Run watches src and reconciles jobs matching the comma-separated stateFilter into dst until ctx is canceled.
+// Run mirrors jobs matching stateFilter and periodically deletes jobs in dst that no longer exist in src.
 // In dry-run mode it reads both clusters and logs the changes it would make.
-func Run(ctx context.Context, src, dst Cluster, stateFilter string, dryRun bool) error {
+func Run(ctx context.Context, src, dst Cluster, stateFilter string, dryRun bool, deleteInterval time.Duration) error {
+	if deleteInterval <= 0 {
+		return fmt.Errorf("--delete-interval must be positive, got %s", deleteInterval)
+	}
 	states, err := parseStateFilter(stateFilter)
 	if err != nil {
 		return err
@@ -74,16 +78,29 @@ func Run(ctx context.Context, src, dst Cluster, stateFilter string, dryRun bool)
 	if err != nil {
 		return fmt.Errorf("create source manager: %w", err)
 	}
-	destination, err := client.New(dstConfig, client.Options{Scheme: scheme})
+	destination, err := cluster.New(dstConfig, func(opts *cluster.Options) {
+		opts.Scheme = scheme
+		opts.Cache.DefaultNamespaces = map[string]cache.Config{dst.Namespace: {}}
+	})
 	if err != nil {
-		return fmt.Errorf("create destination client: %w", err)
+		return fmt.Errorf("create destination cluster: %w", err)
 	}
-	m := &mirror{destination: destination, namespace: dst.Namespace, states: states, dryRun: dryRun}
+	if err := mgr.Add(destination); err != nil {
+		return fmt.Errorf("register destination cluster: %w", err)
+	}
+	dstClient := destination.GetClient()
+	m := &mirror{destination: dstClient, namespace: dst.Namespace, states: states, dryRun: dryRun}
 	if err := ctrl.NewControllerManagedBy(mgr).
 		For(&prowv1.ProwJob{}, builder.WithPredicates(predicate.NewPredicateFuncs(m.matchesState))).
 		Complete(reconcile.AsReconciler(mgr.GetClient(), m)); err != nil {
 		return fmt.Errorf("register ProwJob mirror: %w", err)
 	}
-	logrus.Infof("Mirroring ProwJobs from namespace %s to namespace %s (state-filter=%s, dry-run=%t)", src.Namespace, dst.Namespace, stateFilter, dryRun)
+	if err := mgr.Add(&cleanup{
+		sourceCache: mgr.GetCache(), sourceAPI: mgr.GetAPIReader(), destination: dstClient,
+		srcNamespace: src.Namespace, dstNamespace: dst.Namespace, interval: deleteInterval, dryRun: dryRun,
+	}); err != nil {
+		return fmt.Errorf("register ProwJob cleanup: %w", err)
+	}
+	logrus.Infof("Mirroring ProwJobs from namespace %s to namespace %s (state-filter=%s, delete-interval=%s, dry-run=%t)", src.Namespace, dst.Namespace, stateFilter, deleteInterval, dryRun)
 	return mgr.Start(ctx)
 }
