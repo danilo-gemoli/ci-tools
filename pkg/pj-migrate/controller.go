@@ -9,8 +9,8 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -38,7 +38,7 @@ func (c Cluster) config(prefix string) (*rest.Config, error) {
 	if c.Namespace == "" {
 		return nil, fmt.Errorf("--%s-namespace is required", prefix)
 	}
-	if errs := validation.IsDNS1123Label(c.Namespace); len(errs) > 0 {
+	if errs := content.IsDNS1123Label(c.Namespace); len(errs) > 0 {
 		return nil, fmt.Errorf("invalid --%s-namespace %q: %s", prefix, c.Namespace, strings.Join(errs, "; "))
 	}
 	cfg, err := util.LoadKubeConfig(c.Kubeconfig)
@@ -48,11 +48,14 @@ func (c Cluster) config(prefix string) (*rest.Config, error) {
 	return cfg, nil
 }
 
-// Run mirrors jobs matching filters and periodically deletes jobs in dst that no longer exist in src.
+// Run marks mirrored jobs with labelKey and periodically deletes jobs in dst that no longer exist in src.
 // In dry-run mode it reads both clusters and logs the changes it would make.
-func Run(ctx context.Context, src, dst Cluster, filters FilterOptions, dryRun bool, deleteInterval time.Duration) error {
+func Run(ctx context.Context, src, dst Cluster, filters FilterOptions, labelKey string, dryRun bool, deleteInterval time.Duration) error {
 	if deleteInterval <= 0 {
 		return fmt.Errorf("--delete-interval must be positive, got %s", deleteInterval)
+	}
+	if errs := content.IsLabelKey(labelKey); len(errs) > 0 {
+		return fmt.Errorf("invalid --label %q: %s", labelKey, strings.Join(errs, "; "))
 	}
 	filter, err := filters.compile()
 	if err != nil {
@@ -89,7 +92,7 @@ func Run(ctx context.Context, src, dst Cluster, filters FilterOptions, dryRun bo
 		return fmt.Errorf("register destination cluster: %w", err)
 	}
 	dstClient := destination.GetClient()
-	m := &mirror{destination: dstClient, namespace: dst.Namespace, filter: filter, dryRun: dryRun}
+	m := &mirror{destination: dstClient, namespace: dst.Namespace, filter: filter, labelKey: labelKey, dryRun: dryRun}
 	if err := ctrl.NewControllerManagedBy(mgr).
 		For(&prowv1.ProwJob{}, builder.WithPredicates(predicate.NewPredicateFuncs(filter.matches))).
 		Complete(reconcile.AsReconciler(mgr.GetClient(), m)); err != nil {

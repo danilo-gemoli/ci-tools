@@ -59,15 +59,26 @@ func TestReconcile(t *testing.T) {
 	otherJob.Spec.Job = "lint"
 	otherType := src.DeepCopy()
 	otherType.Spec.Type = prowv1.PostsubmitJob
+	unlabeled := src.DeepCopy()
+	unlabeled.Labels = nil
+	conflicting := src.DeepCopy()
+	conflicting.Labels[DefaultLabelKey] = "false"
 	created := &prowv1.ProwJob{
-		ObjectMeta: metav1.ObjectMeta{Name: src.Name, Namespace: "archive", Labels: src.Labels, Annotations: src.Annotations},
+		ObjectMeta: metav1.ObjectMeta{Name: src.Name, Namespace: "archive", Labels: map[string]string{"job": "unit", DefaultLabelKey: ""}, Annotations: src.Annotations},
 		Spec:       src.Spec, Status: src.Status,
 	}
 	createdActive := created.DeepCopy()
 	createdActive.Status = active.Status
+	const customKey = "example.org/mirrored"
+	custom := created.DeepCopy()
+	custom.Labels = map[string]string{customKey: ""}
 	updated := created.DeepCopy()
 	updated.UID = "destination-uid"
 	updated.Finalizers = []string{"destination/finalizer"}
+	missingMarker := updated.DeepCopy()
+	delete(missingMarker.Labels, DefaultLabelKey)
+	nonemptyMarker := updated.DeepCopy()
+	nonemptyMarker.Labels[DefaultLabelKey] = "true"
 	stale := updated.DeepCopy()
 	stale.Labels, stale.Annotations = nil, map[string]string{"stale": "true"}
 	stale.Spec.Job = "old-name"
@@ -80,12 +91,16 @@ func TestReconcile(t *testing.T) {
 		name     string
 		source   *prowv1.ProwJob
 		existing *prowv1.ProwJob
+		labelKey string
 		dryRun   bool
 		access   interceptor.Funcs
 		want     *prowv1.ProwJob
 		wantErr  string
 	}{
 		{name: "create", source: src, want: created},
+		{name: "custom marker on unlabeled job", source: unlabeled, labelKey: customKey, want: custom},
+		{name: "repair missing marker despite conflicting source label", source: conflicting, existing: missingMarker, want: updated},
+		{name: "clear previous marker value", source: src, existing: nonemptyMarker, want: updated},
 		{name: "update", source: src, existing: stale, want: updated},
 		{name: "terminal status details changed", source: src, existing: beforeReport, want: updated},
 		{name: "unchanged", source: src, existing: updated, access: readOnly, want: updated},
@@ -109,7 +124,11 @@ func TestReconcile(t *testing.T) {
 				dest.WithObjects(tc.existing.DeepCopy())
 			}
 			dst := dest.WithInterceptorFuncs(tc.access).Build()
-			r := reconcile.AsReconciler(source.Build(), &mirror{destination: dst, namespace: "archive", filter: filter, dryRun: tc.dryRun})
+			labelKey := DefaultLabelKey
+			if tc.labelKey != "" {
+				labelKey = tc.labelKey
+			}
+			r := reconcile.AsReconciler(source.Build(), &mirror{destination: dst, namespace: "archive", filter: filter, labelKey: labelKey, dryRun: tc.dryRun})
 			_, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(src)})
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {

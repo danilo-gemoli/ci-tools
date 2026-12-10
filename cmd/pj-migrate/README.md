@@ -24,7 +24,7 @@ This runs in **dry-run mode by default**. It reads both clusters and logs the cr
 
 Each kubeconfig's current context selects its cluster. Both namespaces must already exist. The source credentials need `get`, `list`, and `watch` on ProwJobs. The destination credentials need `list` and `watch`, plus `create`, `update`, and `delete` in live mode.
 
-The copy keeps the job's name, spec, status, labels, and annotations. If that name already exists at the destination, the mirror replaces those fields when they differ. Kubernetes identity and lifecycle metadata, such as UIDs, resource versions, owner references, and finalizers, stay local to each cluster.
+The copy keeps the job's name, spec, status, labels, and annotations, and sets the marker label `ci.openshift.io/pj-migrate: ""`. Override the marker key with `--label`. If the job already exists at the destination, the mirror updates those fields when they differ. Kubernetes identity and lifecycle metadata, such as UIDs, resource versions, owner references, and finalizers, stay local to each cluster.
 
 ## Container image
 

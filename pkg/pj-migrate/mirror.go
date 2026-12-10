@@ -8,16 +8,21 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	prowv1 "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
 )
+
+// DefaultLabelKey marks mirrored destination ProwJobs when --label is omitted.
+const DefaultLabelKey = "ci.openshift.io/pj-migrate"
 
 // mirror reconciles source jobs against their same-named destination copies.
 type mirror struct {
 	destination client.Client
 	namespace   string
 	filter      sourceFilter
+	labelKey    string
 	dryRun      bool
 }
 
@@ -37,7 +42,8 @@ func (m *mirror) Reconcile(ctx context.Context, src *prowv1.ProwJob) (reconcile.
 	// Start from destination metadata so identity, ownership and lifecycle stay cluster-local.
 	desired := current
 	desired.Name, desired.Namespace = key.Name, key.Namespace
-	desired.Labels, desired.Annotations = src.Labels, src.Annotations
+	desired.Labels = labels.Merge(src.Labels, labels.Set{m.labelKey: ""})
+	desired.Annotations = src.Annotations
 	desired.Spec, desired.Status = src.Spec, src.Status
 	verb := "update"
 	if create {
