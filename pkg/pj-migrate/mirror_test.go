@@ -12,7 +12,6 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -37,6 +36,10 @@ func denyUpdate(context.Context, client.WithWatch, client.Object, ...client.Upda
 
 // TestReconcile exercises source events against an independent destination client.
 func TestReconcile(t *testing.T) {
+	filter, err := (FilterOptions{States: "pending,success", JobPattern: "^unit$", Types: "presubmit,periodic"}).compile()
+	if err != nil {
+		t.Fatal(err)
+	}
 	finished := metav1.NewTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	src := &prowv1.ProwJob{
 		ObjectMeta: metav1.ObjectMeta{
@@ -44,7 +47,7 @@ func TestReconcile(t *testing.T) {
 			UID: "source-uid", ResourceVersion: "42", Generation: 3, CreationTimestamp: finished,
 			Finalizers: []string{"source/finalizer"}, OwnerReferences: []metav1.OwnerReference{{Name: "source-owner"}},
 		},
-		Spec:   prowv1.ProwJobSpec{Job: "unit", Cluster: "build01", Namespace: "test-pods"},
+		Spec:   prowv1.ProwJobSpec{Job: "unit", Type: prowv1.PeriodicJob, Cluster: "build01", Namespace: "test-pods"},
 		Status: prowv1.ProwJobStatus{State: prowv1.SuccessState, CompletionTime: &finished, BuildID: "123"},
 	}
 	active := src.DeepCopy()
@@ -52,6 +55,10 @@ func TestReconcile(t *testing.T) {
 	active.Status.CompletionTime = nil
 	unselected := src.DeepCopy()
 	unselected.Status.State = prowv1.FailureState
+	otherJob := src.DeepCopy()
+	otherJob.Spec.Job = "lint"
+	otherType := src.DeepCopy()
+	otherType.Spec.Type = prowv1.PostsubmitJob
 	created := &prowv1.ProwJob{
 		ObjectMeta: metav1.ObjectMeta{Name: src.Name, Namespace: "archive", Labels: src.Labels, Annotations: src.Annotations},
 		Spec:       src.Spec, Status: src.Status,
@@ -84,6 +91,8 @@ func TestReconcile(t *testing.T) {
 		{name: "unchanged", source: src, existing: updated, access: readOnly, want: updated},
 		{name: "selected active source", source: active, want: createdActive},
 		{name: "unselected terminal source", source: unselected, existing: stale, access: readOnly, want: stale},
+		{name: "job name mismatch skips create", source: otherJob, access: readOnly},
+		{name: "job type mismatch skips update", source: otherType, existing: stale, access: readOnly, want: stale},
 		{name: "deleted source", existing: stale, access: readOnly, want: stale},
 		{name: "dry-run create", source: src, dryRun: true, access: readOnly},
 		{name: "dry-run update", source: src, existing: stale, dryRun: true, access: readOnly, want: stale},
@@ -100,7 +109,7 @@ func TestReconcile(t *testing.T) {
 				dest.WithObjects(tc.existing.DeepCopy())
 			}
 			dst := dest.WithInterceptorFuncs(tc.access).Build()
-			r := reconcile.AsReconciler(source.Build(), &mirror{destination: dst, namespace: "archive", states: sets.New(prowv1.PendingState, prowv1.SuccessState), dryRun: tc.dryRun})
+			r := reconcile.AsReconciler(source.Build(), &mirror{destination: dst, namespace: "archive", filter: filter, dryRun: tc.dryRun})
 			_, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(src)})
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {

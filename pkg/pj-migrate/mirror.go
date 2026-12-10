@@ -8,7 +8,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	prowv1 "sigs.k8s.io/prow/pkg/apis/prowjobs/v1"
@@ -18,19 +17,13 @@ import (
 type mirror struct {
 	destination client.Client
 	namespace   string
-	states      sets.Set[prowv1.ProwJobState]
+	filter      sourceFilter
 	dryRun      bool
 }
 
-// matchesState reports whether obj is a ProwJob selected by the state filter.
-func (m *mirror) matchesState(obj client.Object) bool {
-	pj, ok := obj.(*prowv1.ProwJob)
-	return ok && pj != nil && m.states.HasAny(anyState, pj.Status.State)
-}
-
-// Reconcile creates or updates the destination copy if src still matches the state filter.
+// Reconcile creates or updates the destination copy if src still matches all source filters.
 func (m *mirror) Reconcile(ctx context.Context, src *prowv1.ProwJob) (reconcile.Result, error) {
-	if !m.matchesState(src) {
+	if !m.filter.matches(src) {
 		return reconcile.Result{}, nil
 	}
 	key := client.ObjectKey{Namespace: m.namespace, Name: src.Name}

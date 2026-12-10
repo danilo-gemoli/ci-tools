@@ -1,4 +1,4 @@
-// Package pjmigrate mirrors ProwJobs in selected states between Kubernetes clusters.
+// Package pjmigrate mirrors selected ProwJobs between Kubernetes clusters.
 package pjmigrate
 
 import (
@@ -48,13 +48,13 @@ func (c Cluster) config(prefix string) (*rest.Config, error) {
 	return cfg, nil
 }
 
-// Run mirrors jobs matching stateFilter and periodically deletes jobs in dst that no longer exist in src.
+// Run mirrors jobs matching filters and periodically deletes jobs in dst that no longer exist in src.
 // In dry-run mode it reads both clusters and logs the changes it would make.
-func Run(ctx context.Context, src, dst Cluster, stateFilter string, dryRun bool, deleteInterval time.Duration) error {
+func Run(ctx context.Context, src, dst Cluster, filters FilterOptions, dryRun bool, deleteInterval time.Duration) error {
 	if deleteInterval <= 0 {
 		return fmt.Errorf("--delete-interval must be positive, got %s", deleteInterval)
 	}
-	states, err := parseStateFilter(stateFilter)
+	filter, err := filters.compile()
 	if err != nil {
 		return err
 	}
@@ -89,9 +89,9 @@ func Run(ctx context.Context, src, dst Cluster, stateFilter string, dryRun bool,
 		return fmt.Errorf("register destination cluster: %w", err)
 	}
 	dstClient := destination.GetClient()
-	m := &mirror{destination: dstClient, namespace: dst.Namespace, states: states, dryRun: dryRun}
+	m := &mirror{destination: dstClient, namespace: dst.Namespace, filter: filter, dryRun: dryRun}
 	if err := ctrl.NewControllerManagedBy(mgr).
-		For(&prowv1.ProwJob{}, builder.WithPredicates(predicate.NewPredicateFuncs(m.matchesState))).
+		For(&prowv1.ProwJob{}, builder.WithPredicates(predicate.NewPredicateFuncs(filter.matches))).
 		Complete(reconcile.AsReconciler(mgr.GetClient(), m)); err != nil {
 		return fmt.Errorf("register ProwJob mirror: %w", err)
 	}
@@ -101,6 +101,7 @@ func Run(ctx context.Context, src, dst Cluster, stateFilter string, dryRun bool,
 	}); err != nil {
 		return fmt.Errorf("register ProwJob cleanup: %w", err)
 	}
-	logrus.Infof("Mirroring ProwJobs from namespace %s to namespace %s (state-filter=%s, delete-interval=%s, dry-run=%t)", src.Namespace, dst.Namespace, stateFilter, deleteInterval, dryRun)
+	logrus.Infof("Mirroring ProwJobs from namespace %s to namespace %s (state-filter=%q, job-filter=%q, pj-type-filter=%q, delete-interval=%s, dry-run=%t)",
+		src.Namespace, dst.Namespace, filters.States, filters.JobPattern, filters.Types, deleteInterval, dryRun)
 	return mgr.Start(ctx)
 }

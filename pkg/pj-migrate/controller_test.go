@@ -16,6 +16,7 @@ func TestRun(t *testing.T) {
 		src      Cluster
 		dst      Cluster
 		interval time.Duration
+		filters  FilterOptions
 		wantErr  string
 	}{
 		{name: "missing source kubeconfig", interval: time.Minute, wantErr: "--src-kubeconfig is required"},
@@ -25,9 +26,10 @@ func TestRun(t *testing.T) {
 		{name: "invalid destination namespace", src: valid, dst: Cluster{Kubeconfig: valid.Kubeconfig, Namespace: "bad/name"}, interval: time.Minute, wantErr: "invalid --dst-namespace"},
 		{name: "zero delete interval", src: valid, dst: valid, wantErr: "--delete-interval must be positive"},
 		{name: "negative delete interval", src: valid, dst: valid, interval: -time.Second, wantErr: "--delete-interval must be positive"},
+		{name: "invalid job regex", interval: time.Minute, filters: FilterOptions{JobPattern: "["}, wantErr: `invalid --job-filter "["`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := Run(t.Context(), tc.src, tc.dst, DefaultStateFilter, true, tc.interval)
+			err := Run(t.Context(), tc.src, tc.dst, tc.filters, true, tc.interval)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("Run() error = %v, want %q", err, tc.wantErr)
 			}

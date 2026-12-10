@@ -11,9 +11,6 @@ import (
 // DefaultStateFilter selects terminal ProwJobs when --state-filter is omitted.
 const DefaultStateFilter = "success,failure,error,aborted"
 
-// anyState is the filter entry that matches every ProwJob, even if its state is unset.
-const anyState prowv1.ProwJobState = "*"
-
 // parseStateFilter parses a comma-separated state filter. An empty filter selects no jobs.
 func parseStateFilter(value string) (sets.Set[prowv1.ProwJobState], error) {
 	states := sets.New[prowv1.ProwJobState]()
@@ -21,7 +18,7 @@ func parseStateFilter(value string) (sets.Set[prowv1.ProwJobState], error) {
 		return states, nil
 	}
 	// Prow's GetAllProwJobStates currently omits scheduling.
-	valid := sets.New(prowv1.GetAllProwJobStates()...).Insert(prowv1.SchedulingState, anyState)
+	valid := sets.New(prowv1.GetAllProwJobStates()...).Insert(prowv1.SchedulingState, wildcard)
 	for entry := range strings.SplitSeq(value, ",") {
 		state := prowv1.ProwJobState(strings.TrimSpace(entry))
 		if !valid.Has(state) {

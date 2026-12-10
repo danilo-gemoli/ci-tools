@@ -1,14 +1,22 @@
 # pj-migrate
 
-`pj-migrate` watches one source namespace and copies ProwJobs whose `status.state` matches `--state-filter` into a destination namespace. It picks up matching jobs at startup and creates or updates their copies as matching events arrive. If a source job moves to an unselected state, its destination copy is kept.
+`pj-migrate` watches one source namespace and copies ProwJobs that match all three filters into a destination namespace. It picks up matching jobs at startup and creates or updates their copies as matching events arrive. If a source job stops matching, its destination copy is kept.
 
 ```sh
 pj-migrate --src-kubeconfig /path/to/source.kubeconfig --src-namespace ci \
   --dst-kubeconfig /path/to/destination.kubeconfig --dst-namespace ci-archive \
-  --state-filter=failure,error
+  --state-filter=failure,error --job-filter='^pull-ci-' --pj-type-filter=presubmit
 ```
 
-The example mirrors only `failure` and `error` jobs. The flag accepts a comma-separated list of `scheduling`, `triggered`, `pending`, `success`, `failure`, `error`, or `aborted`. Use `--state-filter=''` to match no ProwJobs, or `--state-filter='*'` to match every ProwJob, including those with no state yet. Omitting the flag selects the four terminal states: `success,failure,error,aborted`.
+The example mirrors presubmits whose job name starts with `pull-ci-` and whose state is `failure` or `error`.
+
+| Flag | Matches | Default |
+| --- | --- | --- |
+| `--state-filter` | `status.state`: a comma-separated list of `scheduling`, `triggered`, `pending`, `success`, `failure`, `error`, or `aborted`. `*` matches any state. | `success,failure,error,aborted` |
+| `--job-filter` | `spec.job`: a Go regular expression. Use `^` and `$` to match a whole name. | `.*` (any name) |
+| `--pj-type-filter` | `spec.type`: a comma-separated list of exact strings, such as `presubmit,periodic`. `*` matches any type. | `*` |
+
+An explicitly empty value for any filter (for example, `--job-filter=''`) matches no ProwJobs for mirroring.
 
 Every `--delete-interval` (default `3m`), the controller compares the two namespace caches. For each name found only at the destination, it reads the source API directly and deletes the destination job only if the source responds `NotFound`. **Cleanup applies to all destination ProwJobs**, including jobs the mirror did not create, even when `--state-filter=''`.
 
